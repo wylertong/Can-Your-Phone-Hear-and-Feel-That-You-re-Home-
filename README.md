@@ -12,7 +12,7 @@ The dataset has **377,346 rows**, each one minute of one person's data, and 279 
 
 ### The question
 
-> **Can a phone's audio and motion sensors tell whether someone is at home, and how do they compare to its location data?**
+> **Can a phone's audio and motion sensors tell whether someone is at home without using its location data?**
 
 ### Why it matters
 
@@ -95,14 +95,14 @@ A diameter of 0 *with* coordinates is left alone, because it's real: the phone d
 
 First, another placeholder. In 459 minutes, peak loudness is exactly −11.513, which is ln(0.00001), most likely the value an all-zero recording gets. 456 of them have no MFCC values either, so they are failed or silent recordings, not a quiet room. I set them to missing. Then I reduce the 15 audio columns to three features:
 
-- **`loudness_z`**: peak loudness (`audio_properties:max_abs_value`), standardized *within each person*. The raw values sit on two scales, one for iPhones and one for Androids (see the loudness histogram below), so this turns them into "louder or quieter than usual for this person", which compares fairly across phones.
+- **`loudness_z`**: peak loudness (`audio_properties:max_abs_value`), standardized *within each person*. The raw values sit on two scales, one for iPhones and one for Androids (see the loudness histogram below), so this turns them into "louder or quieter than usual for this person", which puts both kinds of phones on the same footing.
 - **`sound_var`**: the 13 MFCC `std` columns, each standardized within each person, then averaged. These columns are strongly correlated (average \|r\| = 0.79), so one score summarizes them. It is high when the sound keeps changing during the recording.
 - **`sound_char`**: `audio_naive:mfcc1:mean`, renamed. Of the 13 MFCC means, it has by far the largest gap between home and away minutes. It describes what the sound is like, not how loud it is.
 
 #### 8. Build the motion features
 
 - **`movement`**: `raw_acc:magnitude_stats:std`, renamed: near 0 when the phone lies still, larger when it is carried. It stands in for several similar accelerometer columns, whose rank correlations with it are 0.90 to 0.99.
-- **`log_movement`**: log base 10 of `movement`, for plots, because the raw values are extremely right-skewed.
+- **`log_movement`**: log base 10 of `movement`, because the raw values are extremely right-skewed; used in plots and listed as an allowed model input.
 - **`is_still`**: whether `movement` is below 0.005 g, a cutoff chosen from the movement histogram below.
 
 #### 9. Keep a tidy DataFrame
@@ -162,7 +162,7 @@ These are the 48 `label:` columns other than the `LOC_` labels, such as `label:S
 
 Whether someone stops to label a minute plausibly depends on what they are doing and where they are. At home, it's easy to pick up the phone and tap a few tags. In class, at work, driving or out with friends, it's easy to skip. So the chance that the answer is missing depends on the answer itself, which is what makes it NMAR.
 
-**Evidence.** The person's own answer can't be seen in the minutes they didn't label, but the researchers' GPS-based home value can, in minutes with a GPS fix. By that value, 36% of the minutes people didn't label were at home, compared with 51% of the minutes they did label:
+**Evidence.** The person's own answer can't be seen in the minutes they didn't label, but the researchers' GPS-based home value can, in minutes with usable coordinates. By that value, 36% of the minutes people didn't label were at home, compared with 51% of the minutes they did label:
 
 | Time of day | Share at home, labeled minutes | Share at home, unlabeled minutes |
 |:---|---:|---:|
@@ -178,7 +178,7 @@ The gap holds within every part of the day, so time of day doesn't explain it. I
 
 ### Missingness dependency
 
-The column I study is **GPS**: `location:num_valid_updates` is missing whenever the minute has no usable GPS coordinates (cleaning step 6), which happens in 16.6% of minutes (47,309), and most other location columns are missing with it. Location data is the point of comparison in my question, so it matters *when* it goes missing.
+The column I study is **GPS**: `location:num_valid_updates` is missing whenever the minute has no usable GPS coordinates (cleaning step 6), which happens in 16.6% of minutes (47,309), and most other location columns are missing with it. My question asks whether audio and motion can stand in for location data, so it matters *when* location goes missing.
 
 The missingness is very uneven. For the median person, GPS is missing in only 2.6% of minutes, and 5 people never lose it. Meanwhile, 10 people have it missing in more than half of their minutes, and they account for 71% of all GPS-missing minutes.
 
@@ -225,14 +225,14 @@ The p-value is 0.351, above 0.05, so I fail to reject the null hypothesis: **GPS
 #### Summary
 
 - GPS is **not missing completely at random**. It is missing more often when people are away from home, mostly through minutes with no location record at all, and its missingness is also tied to phone movement. It does not appear to depend on the minute of the hour.
-- For my question, this means location data is least complete away from home. Audio and motion, by contrast, are recorded in almost every minute: peak loudness is missing in 3,841 minutes, the MFCC columns in 5,055, and motion in 14.
+- For my question, this means location data is least complete away from home, which is when a stand-in for it would be most useful. Audio and motion, by contrast, are recorded in almost every minute: peak loudness is missing in 3,841 minutes, the MFCC columns in 5,055, and motion in 14.
 - **A caveat on the p-values:** these tests shuffle single minutes, but minutes from the same person aren't independent, and GPS missingness is concentrated in a few people. So the p-values overstate how certain the results are. Still, each observed statistic is many times the largest shuffled one, and the home and movement results also hold within most people.
 
 ---
 
 ## Hypothesis Testing
 
-I test two hypotheses, one for each sensor group in my question: loudness (audio) and stillness (motion). Step 2 showed both differences pooled over everyone. Here I check whether they hold **within each person**, using the same test for both.
+I test two hypotheses, one for each sensor group in my question: loudness (audio) and stillness (motion). The exploratory analysis showed both differences pooled over everyone. Here I check whether they hold **within each person**, using the same test for both.
 
 **Why a per-person test?** Minutes from the same person aren't independent: someone home for an evening contributes hundreds of similar minutes, and some people contribute far more minutes than others. Shuffling single minutes would make the result look far more certain than it is. So the person is the unit: for each person with at least 30 minutes both at home and away, I compute one difference *d* between their away and at-home minutes.
 
@@ -286,11 +286,11 @@ Again, this is observational data, so the test can't say *why*. A phone left on 
 > **Can one minute of a phone's audio and motion readings tell whether its owner is at home during that minute?**
 
 - **Type:** binary classification. Each minute is either at home or away.
-- **Response variable:** `home` (True/False), built in Step 2 from `label:LOC_home`. I chose it because it is exactly the question from the introduction: the hypothesis tests showed that phones tend to be quieter and more often still at home *on average*, and a classifier asks whether that is enough to tell, minute by minute.
+- **Response variable:** `home` (True/False), built during cleaning from `label:LOC_home`. I chose it because it is exactly the question from the introduction: the hypothesis tests showed that phones tend to be quieter and more often still at home *on average*, and a classifier asks whether that is enough to tell, minute by minute.
 - **Inputs:** only that minute's audio and motion columns.
 - **Scored on new people:** the classifier is tested on people it never saw during training, the way it would be used on a new person's phone.
 
-Location columns are not inputs. My question compares audio and motion *against* location, and the home value itself was partly fixed using location, so location inputs would answer a different question.
+Location columns are not inputs. My question asks whether audio and motion can tell *without* location, and the home value itself was partly fixed using location, so location inputs would answer a different question.
 
 ### What is known at the time of prediction
 
@@ -302,19 +302,19 @@ The prediction for a minute is made right after the phone finishes that minute's
 | `audio_naive:mfcc0:std` … `audio_naive:mfcc12:std` (13 columns) | Yes | How much the sound changed during this minute's recording |
 | `sound_char` | Yes | MFCC 1 mean of this minute's recording (see the check below) |
 | `movement`, `log_movement`, `is_still` | Yes | Built from this minute's accelerometer reading alone; the stillness cutoff was read off the movement histogram, without the home labels |
-| `loudness_z`, `sound_var` | No, not as built in Step 2 | They are standardized with each person's mean and standard deviation over *all* of that person's minutes, including later ones |
-| `gps_status` and the `location` columns | No | Location is what the question compares audio and motion against |
+| `loudness_z`, `sound_var` | No, not as built during cleaning | They are standardized with each person's mean and standard deviation over *all* of that person's minutes, including later ones |
+| `gps_status` and the `location` columns | No | The question asks whether audio and motion can tell without location |
 | `hour`, `minute`, `time_of_day` | No | Known at prediction time, but left out so the question stays "can audio and motion alone tell?" |
 | `uuid`, `datetime` | No | Only used to identify people and put their minutes in order |
 | `home` | Response | What is being predicted |
 
-That leaves 18 input columns. In Step 2, I picked `sound_char` because it had the largest home/away gap of the 13 MFCC means, measured on everyone, including the people who are now in the test set. Redoing that comparison on the training people only, MFCC 1 still has by far the largest gap (0.70 standard deviations, vs. 0.21 for the next ones), so the choice doesn't depend on the test people.
+That leaves 18 input columns. During cleaning, I picked `sound_char` because it had the largest home/away gap of the 13 MFCC means, measured on everyone, including the people who are now in the test set. Redoing that comparison on the training people only, MFCC 1 still has by far the largest gap (0.70 standard deviations, vs. 0.21 for the next ones), so the choice doesn't depend on the test people.
 
 ### Train and test sets: new people
 
 Splitting the minutes at random would not test the classifier on new people. Each person's minutes would land on both sides, and back-to-back minutes are close to copies of each other: 97.6% of back-to-back minutes from the same person have the same home value. A test minute would usually have a neighbor in the training set with the same answer, so the test accuracy would look better than it would be for a new person.
 
-Instead, I split the 55 *people*: 20% of them go into the test set with all of their minutes. The split is stratified by phone type, since iPhones and Android phones record loudness on different scales (Step 2), so both kinds are in both sets in about the same proportions.
+Instead, I split the 55 *people*: 20% of them go into the test set with all of their minutes. The split is stratified by phone type, since iPhones and Android phones record loudness on different scales (see the loudness histogram), so both kinds are in both sets in about the same proportions.
 
 | Set | People | iPhone | Android | Minutes | Share at home | Share at home, per person |
 |:---|---:|---:|---:|---:|---:|:---|
@@ -379,7 +379,7 @@ The confusion matrix shows the baseline calls about 40% of test minutes "at home
 
 **No.** On new people, it can't be told apart from a constant guess: its test accuracy of 50.8% sits between always guessing "away" (49.0%) and always guessing "at home" (51.0%). Resampling the 11 test people with replacement 1,000 times gives a middle 95% range of 41.3% to 58.8% (standard deviation 4.7 points).
 
-**It mostly predicts the kind of phone, not home or away.** Step 2 showed that iPhones and Android phones record peak loudness on different scales, so I broke the predictions down by phone:
+**It mostly predicts the kind of phone, not home or away.** The loudness histogram showed that iPhones and Android phones record peak loudness on different scales, so I broke the predictions down by phone:
 
 | | iPhone | Android |
 |:---|---:|---:|
@@ -392,7 +392,7 @@ The confusion matrix shows the baseline calls about 40% of test minutes "at home
 
 The baseline calls 74.5% of iPhone test minutes "at home" but only 1.3% of Android test minutes, and 85.6% of its test predictions match the rule "iPhone means at home, Android means away". With a single loudness coefficient for two loudness scales, the coefficient mostly separates the two kinds of phones.
 
-- **That rule happened to work on the training people and fails on the test people.** In the training set, iPhone users are home a bit more often than Android users (49.3% vs. 45.4%); among the test people it's the other way around (43.6% vs. 59.7%). That flip explains the drop from 61.0% to 50.8%.
+- **That rule happened to work on the training people and fails on the test people.** In the training set, iPhone users are home a bit more often than Android users (49.3% vs. 45.4%); among the test people it's the other way around (43.6% vs. 59.7%). That flip likely explains the drop from 61.0% to 50.8%.
 - **The coefficients point the same way as the hypothesis tests, but their sizes can't be compared.** Both are negative: louder minutes (−0.24 per standard deviation) and more movement (−0.99) make "at home" less likely. But the hypothesis tests compared minutes *within* each person, while the loudness coefficient here is pooled over two phone scales, so its size mostly reflects the gap between the phones.
 - **Movement is extremely skewed.** The median minute has about 0.003 g of movement, while about 1% of minutes are above 0.5 g, so a linear model on raw movement mostly reacts to the few minutes with a lot of movement. The difference between a phone lying still and one moving a little gets almost no weight, even though the phone is still in 77% of at-home minutes but only 48% of away minutes.
 - **Missing loudness is filled in with a value typical of neither phone.** The imputer uses −0.43, the median over both scales: louder than a typical iPhone minute and much quieter than a typical Android minute. Peak loudness is missing in 4.3% of the iPhone test minutes.
@@ -405,7 +405,7 @@ These problems point to a model that can handle two loudness scales and skewed m
 
 ### The model
 
-My final model is a **random forest** that uses 18 features, all computed from the current minute alone, and is trained and tested on the same people as the baseline.
+My final model is a **random forest** that uses 18 features, all computed from the current minute alone, and is trained and tested on the same people as the baseline. Keeping every feature to the current minute means the model works from a person's very first minute, with nothing to collect first. Comparing a minute with the same person's earlier minutes would also be allowed (that is the kind of within-person difference the hypothesis tests found), but I leave it out to keep the model simple.
 
 - **16 raw inputs:** peak loudness, the 13 MFCC std columns, `sound_char` (the MFCC 1 mean) and `movement`. I leave out `log_movement` and `is_still`: a tree only ever asks "is this value above or below a cutoff?", so it finds those same splits on `movement` by itself.
 - **2 engineered features**, described below.
@@ -417,8 +417,8 @@ My final model is a **random forest** that uses 18 features, all computed from t
 
 Each one is something a tree can't build from the raw columns by itself:
 
-- **`loudness_centered`**: peak loudness minus the median loudness of its phone's scale, learned from the training minutes. iPhones and Android phones record loudness on different scales, which is what broke the baseline: its one loudness coefficient mostly told the two kinds of phones apart. Peak loudness looks like the natural log of the peak amplitude (Step 2), so a microphone with a different gain shifts every minute's value by about the same amount, and subtracting each scale's median removes that shift. Centering puts both kinds of phones on one scale, so a single split means "quieter than usual for this kind of phone", instead of the tree needing separate splits for each kind, each learned from only part of the data. A minute's own loudness tells which scale it is on: a cutoff of 1 separates them exactly (the iPhone maximum in the training minutes is 0.17 and the Android minimum is 1.79, so 0 of 218,740 minutes fall on the wrong side).
-- **`sound_variability`**: the 13 MFCC std columns, each standardized with the training mean and standard deviation, then averaged. It measures how much the sound changed during the minute overall. Step 2 showed that, for the same person, sound changes less at home (`sound_var`), and each MFCC std column carries part of that signal. A tree can't add columns together, so it can't build this average by itself.
+- **`loudness_centered`**: peak loudness minus the median loudness of its phone's scale, learned from the training minutes. iPhones and Android phones record loudness on different scales, which is what broke the baseline: its one loudness coefficient mostly told the two kinds of phones apart. Peak loudness looks like the natural log of the peak amplitude (see cleaning step 7 and the loudness histogram), so a microphone with a different gain shifts every minute's value by about the same amount, and subtracting each scale's median removes that shift. Centering puts both kinds of phones on one scale, so a single split means "quieter than usual for this kind of phone", instead of the tree needing separate splits for each kind, each learned from only part of the data. A minute's own loudness tells which scale it is on: a cutoff of 1 separates them exactly (the iPhone maximum in the training minutes is 0.17 and the Android minimum is 1.79, so 0 of 218,740 minutes fall on the wrong side). This only fixes loudness, though: the MFCC std columns are also on different levels for the two kinds of phones (the median MFCC 0 std of the training minutes is 1.80 for iPhone users and 3.88 for Android users), so the forest can still tell the two kinds of phones apart.
+- **`sound_variability`**: the 13 MFCC std columns, each standardized with the training mean and standard deviation, then averaged. It measures how much the sound changed during the minute overall. For the same person, sound changes less at home (the median `sound_var` is −0.61 at home vs. 0.16 away), and each MFCC std column carries part of that signal. A tree can't add columns together, so it can't build this average by itself.
 
 ### Choosing hyperparameters
 
@@ -430,18 +430,20 @@ I used `GridSearchCV` with the same 5 person-based folds as the baseline (strati
 
 The number of trees stayed at 100: more trees make the forest steadier but don't change what each tree can learn.
 
-The best combination was **`max_depth=8`, `min_samples_leaf=200`, `max_features=0.5`**, with a mean cross-validated accuracy of 70.7%. The grid was flat: all 12 settings scored between 68.8% and 70.7%, a spread of 1.9 points, smaller than each setting's fold-to-fold standard deviation (1.8 to 2.8 points). The most consistent pattern is the leaf size: the six settings with 200 minutes per leaf scored 69.8% to 70.7%, and the six with 20 scored 68.8% to 69.8%.
+The best combination was **`max_depth=8`, `min_samples_leaf=200`, `max_features=0.5`**, with a mean cross-validated accuracy of 70.7%. The grid was flat: all 12 settings scored between 68.8% and 70.7%, a spread of 1.9 points, about the size of a setting's fold-to-fold standard deviation (1.8 to 2.8 points). The most consistent pattern is the leaf size: the six settings with 200 minutes per leaf scored 69.8% to 70.7%, and the six with 20 scored 68.8% to 69.8%.
 
 Because 70.7% is the best of 12 settings scored on the same folds, it is slightly optimistic. The final model is right in 77.6% of the training minutes it was fit on, compared with 70.7% on held-out people, so it still fits the training people more closely than new people; the depth and leaf limits keep that gap in check.
 
 ### Improvement over the baseline
 
-On the 11 test people, the final model is right in **64.3%** of minutes, compared with 50.8% for the baseline:
+On the 11 test people, the final model is right in **64.3%** of minutes, compared with 50.8% for the baseline. The table also includes two reference points that use only the clock, not the sensors: the training people's majority answer for each hour, and for each time of day.
 
 | Model | Test accuracy | Middle 95% when resampling test people |
 |:---|---:|:---|
 | **Final model** | **64.3%** | 56.1% to 72.2% |
 | Baseline | 50.8% | 41.3% to 58.8% |
+| Majority answer for each hour (training people) | 71.9% | |
+| Majority answer for each time of day (training people) | 66.0% | |
 | Always "at home" | 51.0% | |
 | Always "away" | 49.0% | |
 
@@ -468,7 +470,7 @@ On the 11 test people, the final model is right in **64.3%** of minutes, compare
 The forest splits most often on `sound_char` (importance 0.25) and MFCC 1 std (0.25). Both engineered features fit how the data was recorded, but neither adds accuracy:
 
 - **`loudness_centered`** has an importance of 0.14, compared with 0.05 for raw peak loudness. Impurity importance only measures where the trees split, so this says the forest splits on the centered version more often, not that it adds accuracy: with raw loudness available, the forest reaches the same information with extra splits.
-- **`sound_variability`** has an importance of 0.01. The 13 MFCC std columns are highly correlated with each other (Step 2: mean \|r\| = 0.79), so their average mostly repeats what the individual columns already say.
+- **`sound_variability`** has an importance of 0.01. The 13 MFCC std columns are highly correlated with each other (cleaning step 7: mean \|r\| = 0.79), so their average mostly repeats what the individual columns already say.
 
 ### What it still gets wrong
 
@@ -483,9 +485,11 @@ The final model is right about 80.6% of away minutes but only 48.7% of at-home m
 
 - **For the iPhone test users, the model behaves as it did in cross-validation:** it predicts "at home" for 43.8% of their minutes when 43.6% actually are.
 - **For Android users, it under-predicts "at home" by about 6 points in cross-validation** (39.7% vs. 45.4%). But for the 5 Android test users, it predicts "at home" for only 23.2% of their minutes, when the actual share is 59.7%.
-- **Their recordings look different from the training Android users'.** The median MFCC 0 std is 1.64 for the Android test users but 3.88 for the training Android users (1.76 to 1.80 for iPhone users in both sets). With only 5 people, I can't tell whether these users are unusual or whether new Android phones are generally harder for the model.
+- **Their recordings look different from the training Android users'.** The median MFCC 0 std is 1.64 for the Android test users but 3.88 for the training Android users (1.76 to 1.80 for iPhone users in both sets). The pooled medians differ, but that alone doesn't show the recordings are the reason. With only 5 people, I can't tell whether these users are unusual or whether new Android phones are generally harder for the model.
 
-**Is it good?** It is a real improvement: from one minute of audio and motion alone, it is right about 64% of the time on people it has never seen, where always guessing "at home" gets 51%. But it is not reliable enough to replace location: it misses about half of the at-home minutes, and it works much better for some new people than for others.
+**Compared with the clock.** Time of day isn't a model input: I left it out when framing the problem so the question stays about the sensors. But on its own it is a strong signal (see the time-of-day table in the exploratory analysis): the training people's majority answer for each hour is right in 71.9% of the test minutes, and their majority answer for each time of day in 66.0%. So one minute of audio and motion beats a constant guess but not the clock. Some of what the model picks up may itself be the time of day, since nights are quiet and still whether or not someone is home.
+
+**Is it good?** It is a real improvement over a constant guess: from one minute of audio and motion alone, it is right about 64% of the time on people it has never seen, where always guessing "at home" gets 51%. But knowing only the hour does better (71.9%), and it is not reliable enough to stand in for location: it misses about half of the at-home minutes, and it works much better for some new people than for others.
 
 ---
 
@@ -521,7 +525,7 @@ This is the same pattern the final model's results showed, on the same people an
 
 - **Android users' at-home minutes are mostly called "away".** The model gets only 30.9% of their at-home minutes right, against 69.3% for the iPhone users. At-home minutes called "away" make up 41.3% of the Android users' minutes but only 13.4% of the iPhone users': a difference larger than the whole 19.1-point gap, partly offset by fewer away minutes called "at home" (4.7% vs. 13.6%).
 - **On away minutes, the Android users actually do better** (88.3% vs. 76.0%).
-- **The Android test users are also home more often** (59.7% vs. 43.6%), which makes their weak spot count for more. If they were home as often as the iPhone users, with the same accuracy within each kind of minute, the gap would be 9.8 points instead of 19.1. So the different home rates enlarge the gap, but its cause is the model's weakness on the Android users' at-home minutes.
+- **The Android test users are also home more often** (59.7% vs. 43.6%), which makes their weak spot count for more. If they were home as often as the iPhone users, with the same accuracy within each kind of minute, the gap would be 9.8 points instead of 19.1. So the different home rates enlarge the gap, but the main contributor is the model's weakness on the Android users' at-home minutes.
 
 ### How sturdy is the result?
 
@@ -531,3 +535,16 @@ This is the same pattern the final model's results showed, on the same people an
 - **Recording differences don't clearly explain it.** As a group, the Android test users' recordings look different from the training Android users' (median MFCC 0 std 1.64 vs. 3.88), but each of them is within the range of the training Android users (1.00 to 2.25, vs. 0.79 to 6.46).
 
 **Overall:** the model is markedly less accurate for the Android users in the test set. The same direction shows up in cross-validation on the training people, but the size of the gap depends on which few people are in the test set. As it stands, the model can't be called fair to iPhone and Android users.
+
+---
+
+## Conclusion
+
+**Can a phone's audio and motion sensors tell whether someone is at home without using its location data?** Partly.
+
+- **The signal is real.** For the same person, the phone is quieter at home (53 of 54 people) and lying still more often (52 of 55 people), and these differences hold during the day, not just at night (see Hypothesis Testing).
+- **From one minute of audio and motion alone, the final model is right in 64.3% of minutes for people it has never seen**, against 51.0% for always guessing "at home". But knowing only the hour does better (71.9%), so on their own the sensors don't beat the clock (see Final Model).
+- **Most of what the model uses comes from the microphone.** A random forest on loudness and movement alone reaches 64.8% in cross-validation, and adding the sound-texture columns brings it to 70.6%. That matters for the privacy point in the introduction: an app can read the accelerometer without asking, but the microphone needs permission.
+- **It works much worse for some people.** It is right in 73.1% of the iPhone test users' minutes but only 54.0% of the Android test users' minutes (p = 0.028, see Fairness Analysis), mostly because it calls their at-home minutes "away".
+
+So audio and motion can partly stand in for location, but not yet reliably: a model like this would miss about half of the at-home minutes and treat some users much worse than others.
